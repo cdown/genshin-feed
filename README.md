@@ -14,34 +14,21 @@
 =LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),HSTACK(CHOOSECOLS(feed,1,2),MAP(CHOOSECOLS(feed,3),LAMBDA(url,IF(url="Image URL","Icon",IF(url="","",IMAGE(url)))))))
 ```
 
-### Tracker view
+### Tracker
 
-`A1` formula bar on a blank tab. Inputs in `Artifacts!D:R` (full set names in `F`).
+Clear `B2:B`, `E2:E`, and `G1:K1` on `Artifacts`. Select the cell before
+pasting each block. Allow access to the feed if Sheets prompts.
+
+`B2`
 
 ```text
-=LET(
-  feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),
-  keys,CHOOSECOLS(feed,1),
-  urls,CHOOSECOLS(feed,3),
-  icon,LAMBDA(url,IF(url="","",IMAGE(url))),
-  slots,MAP(TRANSPOSE(FILTER(urls,REGEXMATCH(keys,"^slot:"))),icon),
-  headers,HSTACK("Element","Character","Icon","Set",slots,"Talents","Farm?","Done as of","Optimized as of","Notes"),
-  IF(COUNTIF(Artifacts!D2:D,"?*")=0,headers,
-    LET(
-      entries,FILTER(Artifacts!D2:R,Artifacts!D2:D<>""),
-      characters,CHOOSECOLS(entries,1),
-      sets,CHOOSECOLS(entries,3),
-      icons,LAMBDA(kind,names,MAP(names,LAMBDA(name,icon(XLOOKUP(kind&TRIM(name),keys,urls,""))))),
-      check,LAMBDA(value,IF(ISLOGICAL(value),IF(value,"☑","☐"),value)),
-      dates,MAP(CHOOSECOLS(entries,13,14),LAMBDA(value,IF(ISNUMBER(value),TEXT(value,"m/d"),value))),
-      VSTACK(headers,HSTACK(
-        icons("character:",characters),characters,icons("set:",sets),sets,
-        MAP(CHOOSECOLS(entries,4,5,6,7,8),check),CHOOSECOLS(entries,10),
-        MAP(CHOOSECOLS(entries,11),check),dates,CHOOSECOLS(entries,15)
-      ))
-    )
-  )
-)
+=LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),icon,LAMBDA(url,IF(url="","",IMAGE(url))),chars,FILTER(CHOOSECOLS(feed,2,3),REGEXMATCH(CHOOSECOLS(feed,1),"^character:")),names,MAP(CHOOSECOLS(chars,1),LAMBDA(name,LOWER(name))),urls,CHOOSECOLS(chars,2),MAP(D2:D,LAMBDA(entry,IF(TRIM(entry)="","",LET(name,LOWER(TRIM(entry)),exact,XLOOKUP(name,names,urls,""),IF(exact<>"",icon(exact),LET(matches,IFNA(FILTER(urls,MAP(names,LAMBDA(full,ISNUMBER(FIND(name,full))))),""),IF(ROWS(matches)=1,icon(INDEX(matches,1)),""))))))))
+```
+
+`E1`
+
+```text
+=LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),icon,LAMBDA(url,IF(url="","",IMAGE(url))),sets,FILTER(CHOOSECOLS(feed,2,3),REGEXMATCH(CHOOSECOLS(feed,1),"^set:")),names,MAP(CHOOSECOLS(sets,1),LAMBDA(name,LOWER(name))),urls,CHOOSECOLS(sets,2),initials,MAP(names,LAMBDA(name,JOIN("",ARRAYFORMULA(LEFT(SPLIT(name," "),1))))),VSTACK("",MAP(F2:F,LAMBDA(entry,IF(OR(NOT(ISTEXT(entry)),entry=""),"",LET(name,LOWER(TRIM(REGEXREPLACE(entry,"\s*\([^()]*\)\s*$|\n[\s\S]*$",""))),exact,XLOOKUP(name,names,urls,""),short,TRIM(REGEXREPLACE(name,"[^a-z0-9]+"," ")),IF(exact<>"",icon(exact),IF(short="","",LET(pattern,"\b"&SUBSTITUTE(short," ",".*\b"),matches,IFNA(FILTER(urls,(initials=name)+MAP(names,LAMBDA(full,REGEXMATCH(full,pattern)))),""),IF(ROWS(matches)=1,icon(INDEX(matches,1)),""))))))))))	Set	=LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),urls,FILTER(CHOOSECOLS(feed,3),REGEXMATCH(CHOOSECOLS(feed,1),"^slot:")),ARRAY_CONSTRAIN(MAP(TRANSPOSE(urls),LAMBDA(url,IF(url="","",IMAGE(url)))),1,5))
 ```
 
 ## Deploy
