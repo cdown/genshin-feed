@@ -1,0 +1,3 @@
+.aws-sam/
+publisher/target/
+/event-five-stars.csv

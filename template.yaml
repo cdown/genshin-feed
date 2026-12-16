@@ -1,0 +1,201 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Genshin Impact event-exclusive five-star character feed
+
+Parameters:
+  FeedHostname:
+    Type: String
+    Default: lambda.chrisdown.name
+  HostedZoneId:
+    Type: String
+    Default: ''
+  PublishDomain:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+
+Rules:
+  RequireHostedZone:
+    RuleCondition: !Equals [!Ref PublishDomain, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostedZoneId, '']]
+        AssertDescription: Supply the existing public Route 53 hosted zone ID.
+
+Conditions:
+  HasCustomDomain: !Equals [!Ref PublishDomain, 'true']
+
+Resources:
+  FeedBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  Publisher:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: rust-cargolambda
+    Properties:
+      CodeUri: publisher/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      Timeout: 30
+      Environment:
+        Variables:
+          FEED_BUCKET: !Ref FeedBucket
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt FeedBucket.Arn
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource:
+                - !Sub '${FeedBucket.Arn}/genshin/event-five-stars.csv'
+                - !Sub '${FeedBucket.Arn}/genshin/status.csv'
+      EventInvokeConfig:
+        MaximumEventAgeInSeconds: 600
+        MaximumRetryAttempts: 1
+      Events:
+        Refresh:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(15 minutes)
+            FlexibleTimeWindow:
+              Mode: 'OFF'
+            RetryPolicy:
+              MaximumEventAgeInSeconds: 600
+              MaximumRetryAttempts: 2
+
+  PublisherLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Publisher}'
+      RetentionInDays: 14
+
+  FeedCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: HasCustomDomain
+    Properties:
+      DomainName: !Ref FeedHostname
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref FeedHostname
+          HostedZoneId: !Ref HostedZoneId
+
+  FeedOriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Ref AWS::StackName
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  FeedWebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Scope: CLOUDFRONT
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: false
+        SampledRequestsEnabled: false
+        MetricName: !Ref AWS::StackName
+
+  FeedDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: Genshin Impact event-exclusive character feed
+        Enabled: true
+        IPV6Enabled: true
+        WebACLId: !GetAtt FeedWebAcl.Arn
+        Aliases: !If [HasCustomDomain, [!Ref FeedHostname], !Ref 'AWS::NoValue']
+        ViewerCertificate:
+          Fn::If:
+            - HasCustomDomain
+            - AcmCertificateArn: !Ref FeedCertificate
+              MinimumProtocolVersion: TLSv1.2_2021
+              SslSupportMethod: sni-only
+            - CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: feed
+            DomainName: !GetAtt FeedBucket.RegionalDomainName
+            OriginAccessControlId: !Ref FeedOriginAccess
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: feed
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+
+  FeedFreePlan:
+    Type: AWS::PricingPlanManager::Subscription
+    Properties:
+      PlanFamily: CloudFront
+      PlanTier: FREE
+      UsageLevel: DEFAULT
+      ResourceArns:
+        - !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FeedDistribution}'
+        - !GetAtt FeedWebAcl.Arn
+
+  FeedBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FeedBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              - !Sub '${FeedBucket.Arn}/genshin/event-five-stars.csv'
+              - !Sub '${FeedBucket.Arn}/genshin/status.csv'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FeedDistribution}'
+
+  FeedDns:
+    Type: AWS::Route53::RecordSetGroup
+    Condition: HasCustomDomain
+    DependsOn: [FeedBucketPolicy, FeedFreePlan]
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref FeedHostname
+          Type: A
+          AliasTarget:
+            DNSName: !GetAtt FeedDistribution.DomainName
+            HostedZoneId: Z2FDTNDATAQYW2
+        - Name: !Ref FeedHostname
+          Type: AAAA
+          AliasTarget:
+            DNSName: !GetAtt FeedDistribution.DomainName
+            HostedZoneId: Z2FDTNDATAQYW2
+
+Outputs:
+  PublisherName:
+    Value: !Ref Publisher
+  FeedUrl:
+    Value: !If
+      - HasCustomDomain
+      - !Sub 'https://${FeedHostname}/genshin/event-five-stars.csv'
+      - !Sub 'https://${FeedDistribution.DomainName}/genshin/event-five-stars.csv'
+  StatusUrl:
+    Value: !If
+      - HasCustomDomain
+      - !Sub 'https://${FeedHostname}/genshin/status.csv'
+      - !Sub 'https://${FeedDistribution.DomainName}/genshin/status.csv'
+  FreePlanStatus:
+    Value: !GetAtt FeedFreePlan.Status
