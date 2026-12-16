@@ -8,12 +8,28 @@ use time::{OffsetDateTime, macros::format_description};
 
 use genshin_feeds::Wiki;
 
-const FEED_KEY: &str = "genshin/event-five-stars.csv";
-const STATUS_KEY: &str = "genshin/status.csv";
+use crate::FeedKind;
+
 const SHA256: &str = "sha256";
 const CHANGE_SEEN: &str = "last-change-seen-utc";
 const CACHE_CONTROL: &str = "public, max-age=60";
 const CSV_TYPE: &str = "text/csv; charset=utf-8";
+
+impl FeedKind {
+    fn keys(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Characters => ("genshin/event-five-stars.csv", "genshin/status.csv"),
+            Self::Artifacts => ("genshin/artifacts.csv", "genshin/artifacts-status.csv"),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Count {
+    Characters { characters: usize },
+    Artifacts { rows: usize },
+}
 
 pub(crate) struct Publisher {
     s3: Client,
@@ -23,7 +39,8 @@ pub(crate) struct Publisher {
 #[derive(Serialize)]
 pub(crate) struct Refresh {
     updated: bool,
-    characters: usize,
+    #[serde(flatten)]
+    count: Count,
     checked_at_utc: String,
     last_change_seen_utc: String,
 }
@@ -37,12 +54,12 @@ impl Publisher {
         }
     }
 
-    async fn get_previous_feed(&self) -> Result<Option<HeadObjectOutput>> {
+    async fn get_previous_feed(&self, key: &str) -> Result<Option<HeadObjectOutput>> {
         match self
             .s3
             .head_object()
             .bucket(&self.bucket)
-            .key(FEED_KEY)
+            .key(key)
             .send()
             .await
         {
@@ -58,9 +75,14 @@ impl Publisher {
         }
     }
 
-    async fn publish_feed(&self, body: Vec<u8>, checked_at: &str) -> Result<(bool, String)> {
+    async fn publish_feed(
+        &self,
+        key: &str,
+        body: Vec<u8>,
+        checked_at: &str,
+    ) -> Result<(bool, String)> {
         let digest = format!("{:x}", Sha256::digest(&body));
-        let previous = self.get_previous_feed().await?;
+        let previous = self.get_previous_feed(key).await?;
         if let Some(changed_at) = previous
             .as_ref()
             .and_then(|head| last_change(head, &digest))
@@ -72,7 +94,7 @@ impl Publisher {
             .s3
             .put_object()
             .bucket(&self.bucket)
-            .key(FEED_KEY)
+            .key(key)
             .body(body.into())
             .content_type(CSV_TYPE)
             .cache_control(CACHE_CONTROL)
@@ -83,39 +105,49 @@ impl Publisher {
         } else {
             put.if_none_match("*")
         };
-        put.send().await.context("publishing the character CSV")?;
+        put.send()
+            .await
+            .with_context(|| format!("publishing {key}"))?;
         Ok((true, checked_at.to_owned()))
     }
 
-    async fn publish_status(&self, refresh: &Refresh) -> Result<()> {
+    async fn publish_status(&self, key: &str, refresh: &Refresh) -> Result<()> {
         self.s3
             .put_object()
             .bucket(&self.bucket)
-            .key(STATUS_KEY)
+            .key(key)
             .body(status_csv(refresh)?.into())
             .content_type(CSV_TYPE)
             .cache_control(CACHE_CONTROL)
             .send()
             .await
-            .context("publishing the status CSV")?;
+            .with_context(|| format!("publishing {key}"))?;
         Ok(())
     }
 
-    pub(crate) async fn refresh(&self, wiki: &Wiki) -> Result<Refresh> {
-        let feed = wiki.characters().await?;
+    pub(crate) async fn refresh(&self, wiki: &Wiki, kind: FeedKind) -> Result<Refresh> {
+        let (feed_key, status_key) = kind.keys();
+        let feed = kind.generate(wiki).await?;
         let checked_at_utc = OffsetDateTime::now_utc().format(format_description!(
             "[year]-[month]-[day]T[hour]:[minute]:[second]Z"
         ))?;
-        let (updated, last_change_seen_utc) = self.publish_feed(feed.body, &checked_at_utc).await?;
+        let (updated, last_change_seen_utc) = self
+            .publish_feed(feed_key, feed.body, &checked_at_utc)
+            .await?;
         let refresh = Refresh {
             updated,
-            characters: feed.nr_rows,
+            count: match kind {
+                FeedKind::Characters => Count::Characters {
+                    characters: feed.nr_rows,
+                },
+                FeedKind::Artifacts => Count::Artifacts { rows: feed.nr_rows },
+            },
             checked_at_utc,
             last_change_seen_utc,
         };
-        self.publish_status(&refresh).await?;
+        self.publish_status(status_key, &refresh).await?;
         let action = if updated { "updated" } else { "unchanged" };
-        println!("feed {action}, {} characters", refresh.characters);
+        println!("{feed_key} {action}, {} rows", feed.nr_rows);
         Ok(refresh)
     }
 }
@@ -154,7 +186,7 @@ mod tests {
 
         let data = status_csv(&Refresh {
             updated: false,
-            characters: 63,
+            count: Count::Characters { characters: 63 },
             checked_at_utc: checked.to_owned(),
             last_change_seen_utc: seen.to_owned(),
         })?;

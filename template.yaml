@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Genshin Impact event-exclusive five-star character feed
+Description: Genshin Impact spreadsheet feeds
 
 Parameters:
   FeedHostname:
@@ -59,6 +59,8 @@ Resources:
               Resource:
                 - !Sub '${FeedBucket.Arn}/genshin/event-five-stars.csv'
                 - !Sub '${FeedBucket.Arn}/genshin/status.csv'
+                - !Sub '${FeedBucket.Arn}/genshin/artifacts.csv'
+                - !Sub '${FeedBucket.Arn}/genshin/artifacts-status.csv'
       EventInvokeConfig:
         MaximumEventAgeInSeconds: 600
         MaximumRetryAttempts: 1
@@ -67,6 +69,17 @@ Resources:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: rate(15 minutes)
+            FlexibleTimeWindow:
+              Mode: 'OFF'
+            RetryPolicy:
+              MaximumEventAgeInSeconds: 600
+              MaximumRetryAttempts: 2
+
+        RefreshArtifacts:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 hour)
+            Input: '{"feed":"artifacts"}'
             FlexibleTimeWindow:
               Mode: 'OFF'
             RetryPolicy:
@@ -162,6 +175,8 @@ Resources:
             Resource:
               - !Sub '${FeedBucket.Arn}/genshin/event-five-stars.csv'
               - !Sub '${FeedBucket.Arn}/genshin/status.csv'
+              - !Sub '${FeedBucket.Arn}/genshin/artifacts.csv'
+              - !Sub '${FeedBucket.Arn}/genshin/artifacts-status.csv'
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FeedDistribution}'
@@ -197,5 +212,15 @@ Outputs:
       - HasCustomDomain
       - !Sub 'https://${FeedHostname}/genshin/status.csv'
       - !Sub 'https://${FeedDistribution.DomainName}/genshin/status.csv'
+  ArtifactsUrl:
+    Value: !If
+      - HasCustomDomain
+      - !Sub 'https://${FeedHostname}/genshin/artifacts.csv'
+      - !Sub 'https://${FeedDistribution.DomainName}/genshin/artifacts.csv'
+  ArtifactsStatusUrl:
+    Value: !If
+      - HasCustomDomain
+      - !Sub 'https://${FeedHostname}/genshin/artifacts-status.csv'
+      - !Sub 'https://${FeedDistribution.DomainName}/genshin/artifacts-status.csv'
   FreePlanStatus:
     Value: !GetAtt FeedFreePlan.Status

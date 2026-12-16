@@ -6,6 +6,38 @@
 =IMPORTDATA("https://lambda.chrisdown.name/genshin/event-five-stars.csv")
 ```
 
+## Artifacts
+
+```text
+=LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),HSTACK(CHOOSECOLS(feed,1,2),MAP(CHOOSECOLS(feed,3),LAMBDA(url,IF(url="Image URL","Icon",IF(url="","",IMAGE(url)))))))
+```
+
+### Tracker
+
+`Artifact Icons!A1`
+
+```text
+=IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv")
+```
+
+`B2`
+
+```text
+=MAP(D2:D,LAMBDA(entry,IF(entry="","",LET(url,XLOOKUP("character:"&TRIM(entry),'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C,""),IF(url="","",IMAGE(url))))))
+```
+
+`E2` (full set names in `F`)
+
+```text
+=MAP(F2:F,LAMBDA(entry,IF(entry="","",LET(url,XLOOKUP("set:"&TRIM(entry),'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C,""),IF(url="","",IMAGE(url))))))
+```
+
+`G1`
+
+```text
+=MAP({"Flower of Life","Plume of Death","Sands of Eon","Goblet of Eonothem","Circlet of Logos"},LAMBDA(slot,IMAGE(XLOOKUP("slot:"&slot,'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C))))
+```
+
 ## Deploy
 
 
