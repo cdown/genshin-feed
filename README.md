@@ -5,13 +5,7 @@
 `A1`
 
 ```text
-=IMPORTDATA("https://lambda.chrisdown.name/genshin/event-five-stars.csv")
-```
-
-`K1`
-
-```text
-=MAP(A1:A,LAMBDA(url,IF(url="Icon URL","Portrait",IF(url="","",IMAGE(url)))))
+=LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/event-five-stars.csv"),HSTACK(feed,MAP(CHOOSECOLS(feed,1),LAMBDA(url,IF(url="Icon URL","Portrait",IF(url="","",IMAGE(url)))))))
 ```
 
 ## Artifacts
@@ -20,30 +14,34 @@
 =LET(feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),HSTACK(CHOOSECOLS(feed,1,2),MAP(CHOOSECOLS(feed,3),LAMBDA(url,IF(url="Image URL","Icon",IF(url="","",IMAGE(url)))))))
 ```
 
-### Tracker
+### Tracker view
 
-`Artifact Icons!A1`
-
-```text
-=IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv")
-```
-
-`B2`
+`A1` formula bar on a blank tab. Inputs in `Artifacts!D:R` (full set names in `F`).
 
 ```text
-=MAP(D2:D,LAMBDA(entry,IF(entry="","",LET(url,XLOOKUP("character:"&TRIM(entry),'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C,""),IF(url="","",IMAGE(url))))))
-```
-
-`E2` (full set names in `F`)
-
-```text
-=MAP(F2:F,LAMBDA(entry,IF(entry="","",LET(url,XLOOKUP("set:"&TRIM(entry),'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C,""),IF(url="","",IMAGE(url))))))
-```
-
-`G1`
-
-```text
-=MAP({"Flower of Life","Plume of Death","Sands of Eon","Goblet of Eonothem","Circlet of Logos"},LAMBDA(slot,IMAGE(XLOOKUP("slot:"&slot,'Artifact Icons'!$A$2:$A,'Artifact Icons'!$C$2:$C))))
+=LET(
+  feed,IMPORTDATA("https://lambda.chrisdown.name/genshin/artifacts.csv"),
+  keys,CHOOSECOLS(feed,1),
+  urls,CHOOSECOLS(feed,3),
+  icon,LAMBDA(url,IF(url="","",IMAGE(url))),
+  slots,MAP(TRANSPOSE(FILTER(urls,REGEXMATCH(keys,"^slot:"))),icon),
+  headers,HSTACK("Element","Character","Icon","Set",slots,"Talents","Farm?","Done as of","Optimized as of","Notes"),
+  IF(COUNTIF(Artifacts!D2:D,"?*")=0,headers,
+    LET(
+      entries,FILTER(Artifacts!D2:R,Artifacts!D2:D<>""),
+      characters,CHOOSECOLS(entries,1),
+      sets,CHOOSECOLS(entries,3),
+      icons,LAMBDA(kind,names,MAP(names,LAMBDA(name,icon(XLOOKUP(kind&TRIM(name),keys,urls,""))))),
+      check,LAMBDA(value,IF(ISLOGICAL(value),IF(value,"☑","☐"),value)),
+      dates,MAP(CHOOSECOLS(entries,13,14),LAMBDA(value,IF(ISNUMBER(value),TEXT(value,"m/d"),value))),
+      VSTACK(headers,HSTACK(
+        icons("character:",characters),characters,icons("set:",sets),sets,
+        MAP(CHOOSECOLS(entries,4,5,6,7,8),check),CHOOSECOLS(entries,10),
+        MAP(CHOOSECOLS(entries,11),check),dates,CHOOSECOLS(entries,15)
+      ))
+    )
+  )
+)
 ```
 
 ## Deploy
