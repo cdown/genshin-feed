@@ -2,8 +2,16 @@
 
 ## Run
 
+`A1`
+
 ```text
 =IMPORTDATA("https://lambda.chrisdown.name/genshin/event-five-stars.csv")
+```
+
+`K1`
+
+```text
+=MAP(A1:A,LAMBDA(url,IF(url="Icon URL","Portrait",IF(url="","",IMAGE(url)))))
 ```
 
 ## Artifacts
