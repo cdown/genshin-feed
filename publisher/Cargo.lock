@@ -947,13 +947,24 @@ dependencies = [
  "aws-config",
  "aws-sdk-s3",
  "csv",
+ "genshin-feeds",
  "lambda_runtime",
- "reqwest",
- "scraper",
  "serde",
  "sha2 0.10.9",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "genshin-feeds"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "csv",
+ "reqwest",
+ "scraper",
+ "serde",
+ "time",
 ]
 
 [[package]]

@@ -1,18 +1,18 @@
 mod publish;
-mod wiki;
 
 use std::env;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result};
+use genshin_feeds::Wiki;
 use lambda_runtime::{LambdaEvent, service_fn};
 use serde::de::IgnoredAny;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let wiki = wiki::Wiki::new()?;
+    let wiki = Wiki::new()?;
     if env::var_os("AWS_LAMBDA_RUNTIME_API").is_none() {
-        let feed = wiki.get_feed().await?;
+        let feed = wiki.characters().await?;
         io::stdout().lock().write_all(&feed.body)?;
         return Ok(());
     }

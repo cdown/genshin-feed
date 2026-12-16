@@ -12,12 +12,11 @@ anyhow = { version = "1", default-features = false, features = ["std"] }
 aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 csv = { version = "1", default-features = false }
+genshin-feeds = { path = "feeds" }
 lambda_runtime = { version = "1", default-features = false, features = ["anyhow"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-scraper = { version = "0.29", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 sha2 = { version = "0.10", default-features = false }
-time = { version = "0.3", default-features = false, features = ["formatting", "macros", "parsing"] }
+time = { version = "0.3", default-features = false, features = ["formatting", "macros"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
 
 [profile.release]
@@ -27,3 +26,7 @@ strip = "symbols"
 
 [profile.dev]
 debug = 0
+
+[workspace]
+members = ["feeds"]
+resolver = "3"

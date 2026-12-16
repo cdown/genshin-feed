@@ -1,15 +1,18 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{Client, Url};
+use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
-use serde::{Deserialize, de::DeserializeOwned};
 use time::{Date, macros::format_description};
 
-const WIKI_URL: &str = "https://genshin-impact.fandom.com";
+use crate::{
+    Feed,
+    wiki::{Wiki, selector, spreadsheet_text, text},
+};
+
+const PAGE: &str = "Character/List";
 const SECTION: &str = "Event_Exclusive_Characters";
 const WIKI_HEADERS: [&str; 9] = [
     "Icon",
@@ -42,117 +45,11 @@ static ROW_SELECTOR: LazyLock<Selector> = LazyLock::new(|| selector("tr"));
 static IMG_SELECTOR: LazyLock<Selector> = LazyLock::new(|| selector("img"));
 static LINK_SELECTOR: LazyLock<Selector> = LazyLock::new(|| selector("a[href]"));
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Reply<T> {
-    Success { parse: T },
-    Failure { error: WikiError },
-}
-
-#[derive(Deserialize)]
-struct WikiError {
-    code: String,
-}
-
-#[derive(Deserialize)]
-struct Contents {
-    tocdata: TableOfContents,
-}
-
-#[derive(Deserialize)]
-struct TableOfContents {
-    sections: Vec<Section>,
-}
-
-#[derive(Deserialize)]
-struct Section {
-    anchor: String,
-    index: String,
-}
-
-#[derive(Deserialize)]
-struct RenderedSection {
-    text: String,
-}
-
-pub(crate) struct Wiki {
-    client: Client,
-    base: Url,
-}
-
-pub(crate) struct Feed {
-    pub(crate) body: Vec<u8>,
-    pub(crate) nr_characters: usize,
-}
-
 impl Wiki {
-    pub(crate) fn new() -> Result<Self> {
-        Ok(Self {
-            client: Client::builder()
-                .user_agent("ChrisDownGenshinFeed/1.0 (+https://chrisdown.name/)")
-                .timeout(Duration::from_secs(8))
-                .build()
-                .context("building the wiki HTTP client")?,
-            base: Url::parse(WIKI_URL).expect("BUG: invalid wiki URL"),
-        })
+    pub async fn characters(&self) -> Result<Feed> {
+        let html = self.section(PAGE, SECTION).await?;
+        parse_feed(self.base(), &html)
     }
-
-    async fn fetch<T: DeserializeOwned>(&self, section: Option<&str>, prop: &str) -> Result<T> {
-        let mut url = self.base.clone();
-        url.set_path("/api.php");
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("action", "parse");
-            query.append_pair("page", "Character/List");
-            if let Some(section) = section {
-                query.append_pair("section", section);
-            }
-            query.append_pair("prop", prop);
-            query.append_pair("format", "json");
-            query.append_pair("formatversion", "2");
-        }
-
-        let res = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .with_context(|| format!("fetching wiki {prop}"))?
-            .error_for_status()
-            .with_context(|| format!("fetching wiki {prop}"))?;
-        match res
-            .json()
-            .await
-            .context("decoding the MediaWiki response")?
-        {
-            Reply::Success { parse } => Ok(parse),
-            Reply::Failure { error } => bail!("MediaWiki API error: {}", error.code),
-        }
-    }
-
-    pub(crate) async fn get_feed(&self) -> Result<Feed> {
-        let contents: Contents = self.fetch(None, "tocdata|revid").await?;
-        let section = contents
-            .tocdata
-            .sections
-            .into_iter()
-            .find(|section| section.anchor == SECTION)
-            .context("missing the event-exclusive section in the wiki contents")?;
-        let page: RenderedSection = self.fetch(Some(&section.index), "text|revid").await?;
-        parse_feed(&self.base, &page.text)
-    }
-}
-
-fn selector(value: &str) -> Selector {
-    Selector::parse(value).expect("BUG: invalid table selector")
-}
-
-fn text(element: ElementRef<'_>) -> String {
-    element
-        .text()
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn release_date(cell: ElementRef<'_>) -> Result<String> {
@@ -247,14 +144,6 @@ fn table_and_count(document: &Html) -> Result<(ElementRef<'_>, usize)> {
     ))
 }
 
-fn spreadsheet_text(value: &str) -> Cow<'_, [u8]> {
-    if value.starts_with(['=', '+', '-', '@', '\r', '\n', '\t']) {
-        Cow::Owned(format!("'{value}").into_bytes())
-    } else {
-        Cow::Borrowed(value.as_bytes())
-    }
-}
-
 fn parse_feed(base: &Url, html: &str) -> Result<Feed> {
     let document = Html::parse_fragment(html);
     let (table, declared_count) = table_and_count(&document)?;
@@ -265,9 +154,7 @@ fn parse_feed(base: &Url, html: &str) -> Result<Feed> {
         "unexpected event-exclusive table columns"
     );
 
-    let mut csv = csv::WriterBuilder::new()
-        .terminator(csv::Terminator::CRLF)
-        .from_writer(Vec::new());
+    let mut csv = crate::csv_writer();
     csv.write_record(CSV_HEADERS)?;
     let mut names = HashSet::new();
     let mut nr_rows = 0;
@@ -310,13 +197,14 @@ fn parse_feed(base: &Url, html: &str) -> Result<Feed> {
     );
     Ok(Feed {
         body: csv.into_inner()?,
-        nr_characters: names.len(),
+        nr_rows: names.len(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wiki::WIKI_URL;
 
     const FIVE_STAR: &str = r#"<tr>
         <td><img src="data:image/gif;base64,placeholder" data-src="https://example.com/icon.png"></td>
@@ -341,7 +229,7 @@ mod tests {
     fn formats_the_five_star_rows() -> Result<()> {
         let base = Url::parse(WIKI_URL)?;
         let feed = parse_feed(&base, &table(2, &format!("{FIVE_STAR}{FOUR_STAR}")))?;
-        assert_eq!(feed.nr_characters, 1);
+        assert_eq!(feed.nr_rows, 1);
         let mut reader = csv::Reader::from_reader(feed.body.as_slice());
         assert!(reader.headers()?.iter().eq(CSV_HEADERS));
         let mut rows = reader.records();

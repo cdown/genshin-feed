@@ -10,8 +10,8 @@
 
 
 ```bash
-cargo test --locked --manifest-path publisher/Cargo.toml
-cargo clippy --locked --manifest-path publisher/Cargo.toml --all-targets -- -D warnings
+cargo test --workspace --locked --manifest-path publisher/Cargo.toml
+cargo clippy --workspace --locked --manifest-path publisher/Cargo.toml --all-targets -- -D warnings
 sam validate --lint --region us-east-1
 sam build --region us-east-1
 sam deploy --stack-name genshin-feed --region us-east-1 --resolve-s3 \

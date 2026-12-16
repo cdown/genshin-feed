@@ -1,0 +1,14 @@
+[package]
+name = "genshin-feeds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+anyhow = { version = "1", default-features = false, features = ["std"] }
+csv = { version = "1", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+scraper = { version = "0.29", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+time = { version = "0.3", default-features = false, features = ["macros", "parsing"] }

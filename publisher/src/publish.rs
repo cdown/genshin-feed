@@ -6,7 +6,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, macros::format_description};
 
-use crate::wiki;
+use genshin_feeds::Wiki;
 
 const FEED_KEY: &str = "genshin/event-five-stars.csv";
 const STATUS_KEY: &str = "genshin/status.csv";
@@ -101,15 +101,15 @@ impl Publisher {
         Ok(())
     }
 
-    pub(crate) async fn refresh(&self, wiki: &wiki::Wiki) -> Result<Refresh> {
-        let feed = wiki.get_feed().await?;
+    pub(crate) async fn refresh(&self, wiki: &Wiki) -> Result<Refresh> {
+        let feed = wiki.characters().await?;
         let checked_at_utc = OffsetDateTime::now_utc().format(format_description!(
             "[year]-[month]-[day]T[hour]:[minute]:[second]Z"
         ))?;
         let (updated, last_change_seen_utc) = self.publish_feed(feed.body, &checked_at_utc).await?;
         let refresh = Refresh {
             updated,
-            characters: feed.nr_characters,
+            characters: feed.nr_rows,
             checked_at_utc,
             last_change_seen_utc,
         };
